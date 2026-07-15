@@ -1,0 +1,1 @@
+- [US-7.1 Cache Metrics TDD Test Plan](project_us71-metrics.md) — constructor contracts, metric names/tags, and assumptions for the Micrometer instrumentation story

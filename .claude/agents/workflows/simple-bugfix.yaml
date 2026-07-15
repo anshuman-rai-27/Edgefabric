@@ -1,0 +1,257 @@
+name: simple-bugfix
+description: Fast path for simple, well-understood bug fixes
+complexity: simple
+
+triggers:
+  - complexity: simple
+  - pipeline_type: bugfix
+
+stages:
+  - id: requirements
+    agent: analyst
+    description: "Fetch ticket, triage as simple, generate inline mini-plan"
+    inputs: [user_input]
+    outputs: [requirement.json]
+    sprint_update: "In Analysis"
+    prompt: |
+      You are the Analyst agent for EPM-ICMP EdgeFabric Atlas.
+      Jira: https://jiraeu.epam.com, project: EPMICMPAT
+      State directory: {state_dir}
+
+      1. Fetch issue {issue_id} (or analyze user description if no Jira ID).
+      2. Classify as simple bugfix — confirm single-file, clear fix, no architectural impact.
+      3. Transition ticket to "In Analysis".
+      4. Run at most 1 interview round (max 3 focused questions). Skip if context is complete.
+      5. Generate inline mini-plan under `inline_plan`.
+      6. Write your complete output as JSON to {state_dir}/requirement.json using the Write tool.
+
+      ## OUTPUT RULES
+      - All detailed output goes in {state_dir}/requirement.json.
+      - Your text response must be ≤3 sentences.
+      - Format: "STATUS: [pass/fail]. OUTPUT: {state_dir}/requirement.json. SUMMARY: [bug classification + affected file]."
+
+  - id: human_gate_1
+    type: human_approval
+    description: "Approve mini-plan before execution"
+    show: [requirement.json]
+    show_section: "requirements.mini_plan"
+    on_reject:
+      goto: requirements
+      max_retries: 1
+      pass_feedback: true
+
+  - id: scout_quick
+    agent: scout
+    description: "Quick codebase check on affected files + build context snapshot"
+    inputs: [requirement.json]
+    outputs: [context_map.json, context_snapshot.json]
+    prompt: |
+      You are the Scout agent for EPM-ICMP EdgeFabric Atlas.
+      State directory: {state_dir}
+
+      Read requirement.json from {state_dir}/requirement.json.
+      Focus on: requirement.affected_files_hint. Max 5 files.
+
+      1. Locate the affected file(s) in the codebase.
+      2. Read the relevant method(s) — confirm the bug exists (or is already patched).
+      3. Map any callers or dependents that might be affected by a fix.
+      4. Note existing test file location and test patterns for the affected class.
+
+      Write your findings as JSON to {state_dir}/context_map.json using the Write tool.
+
+      Also write a context_snapshot.json to warm-start coder and tester without redundant exploration.
+      Write to {state_dir}/context_snapshot.json using the Write tool.
+      Schema:
+      {
+        "affected_modules": [{ "artifact_id": "", "root_package": "", "maven_module_path": "", "source_root": "", "test_root": "" }],
+        "key_files": [{ "path": "", "role": "", "public_methods": [], "checked_exceptions": [], "runtime_exceptions": [] }],
+        "class_hierarchy": { "ClassName": { "implements": [], "key_dependencies": [], "constructor_signature": "" } },
+        "test_patterns": { "imports_template": [], "test_class_naming": "", "unit_test_style": "", "assertion_library": "", "nested_class_convention": "" },
+        "module_dependency_order": [],
+        "maven_test_commands": { "module_only": "mvn test -pl X -am", "both_services": "" },
+        "lru_hot_path_rules": []
+      }
+
+      ## OUTPUT RULES
+      - All detailed output goes in {state_dir}/context_map.json and {state_dir}/context_snapshot.json.
+      - Your text response must be ≤3 sentences.
+      - Format: "STATUS: [pass/fail]. OUTPUT: {state_dir}/context_map.json + context_snapshot.json. SUMMARY: [bug confirmed/not found + file path]."
+
+  - id: implementation
+    agent: coder
+    description: "Implement the fix"
+    inputs: [requirement.json, context_map.json, context_snapshot.json]
+    outputs: [changes.json]
+    can_call: [scout]
+    sprint_update: "In Progress"
+    prompt: |
+      You are the Coder agent for EPM-ICMP EdgeFabric Atlas (Java 21 / Spring Boot 3.4.1).
+      State directory: {state_dir}
+
+      Read (Startup Protocol — in order):
+      - context_snapshot.json from {state_dir}/context_snapshot.json (file paths, Maven commands)
+      - requirement.json from {state_dir}/requirement.json
+      - context_map.json from {state_dir}/context_map.json
+
+      Atlas coding rules:
+      - @Component/@Service/@Repository Spring patterns, SLF4J (@Slf4j), Lombok
+      - LRU hot path: NEVER add locks. Respect isInList() guard in LRUEvictionStrategy.
+      - Do NOT modify test files. Do NOT add Maven dependencies without justification.
+      - Use context_snapshot.json key_files[].path to Read files directly — no Glob/Grep for known files.
+      - Run tests using maven_test_commands from context_snapshot.json — NEVER bare mvn test from project root:
+        mvn test -pl {module} -am -Dtest={TestClass}
+
+      1. Run failing tests first to confirm they fail (skip if context_map says bug already fixed).
+      2. Implement the minimal fix to satisfy the acceptance criteria.
+      3. Run relevant tests after each change — confirm they pass. Max 1 Scout call if needed.
+      4. If the bug is already fixed, document that in changes.json with reason: "already_resolved".
+
+      Write your complete output as JSON to {state_dir}/changes.json using the Write tool.
+
+      ## OUTPUT RULES
+      - All detailed output goes in {state_dir}/changes.json.
+      - Your text response must be ≤3 sentences.
+      - Format: "STATUS: [pass/fail]. OUTPUT: {state_dir}/changes.json. SUMMARY: [fix applied or already_resolved + tests passing]."
+      - Do NOT include code snippets in your response text.
+
+  - id: regression_test
+    agent: tester
+    description: "Add regression test for the bug"
+    mode: post_coding
+    inputs: [requirement.json, changes.json, context_snapshot.json]
+    outputs: [test_report.json]
+    prompt: |
+      You are the Tester agent for EPM-ICMP EdgeFabric Atlas.
+      Test stack: JUnit 5 + Mockito + AssertJ.
+      State directory: {state_dir}
+
+      Read inputs:
+      - context_snapshot.json from {state_dir}/context_snapshot.json (test patterns, maven_test_commands)
+      - requirement.json from {state_dir}/requirement.json
+      - changes.json from {state_dir}/changes.json
+
+      1. Check if regression tests for this bug already exist — grep the test file found in context_snapshot.
+      2. If tests already exist and cover the ACs: document them in test_report.json, no new tests needed.
+      3. If missing: write 1–3 regression tests that protect against this bug recurring.
+         Use test_patterns from context_snapshot.json for conventions.
+         Run via maven_test_commands from context_snapshot.json and confirm all tests pass.
+
+      Write your complete output as JSON to {state_dir}/test_report.json using the Write tool.
+
+      ## OUTPUT RULES
+      - All detailed output goes in {state_dir}/test_report.json.
+      - Your text response must be ≤3 sentences.
+      - Format: "STATUS: [pass/fail]. OUTPUT: {state_dir}/test_report.json. SUMMARY: [tests written/existing + all pass]."
+
+  - id: quality_quick
+    agent: guardian
+    description: "Quick quality check — lint plus basic coverage"
+    mode: quick_scan
+    inputs: [changes.json, test_report.json, context_snapshot.json]
+    outputs: [quality_report.json]
+    sprint_update: "In Code Review"
+    on_fail:
+      goto: implementation
+      max_retries: 1
+    prompt: |
+      You are the Guardian agent for EPM-ICMP EdgeFabric Atlas.
+      Mode: quick_scan (lint + basic coverage — skip full SonarQube re-scan for speed).
+      State directory: {state_dir}
+
+      Read (Startup Protocol):
+      - context_snapshot.json from {state_dir}/context_snapshot.json (targeted Maven commands, module paths)
+      - changes.json from {state_dir}/changes.json
+      - test_report.json from {state_dir}/test_report.json
+
+      Fetch the current SonarQube baseline yourself using your SonarQube MCP tools (sonar_get_metrics, sonar_quality_gate) before running analysis.
+
+      1. Check lint violations on modified files only.
+      2. Verify test coverage on modified files meets >= 80% threshold. Use maven_test_commands from context_snapshot.json.
+      3. If changes.json shows no code delta (already_resolved): gate = PASS, note the reason.
+
+      Write your complete output as JSON to {state_dir}/quality_report.json using the Write tool.
+
+      ## OUTPUT RULES
+      - All detailed output goes in {state_dir}/quality_report.json.
+      - Your text response must be ≤3 sentences.
+      - Format: "STATUS: [PASS/FAIL]. OUTPUT: {state_dir}/quality_report.json. SUMMARY: [verdict + issue count if any]."
+
+  - id: human_gate_2
+    type: human_approval
+    description: "Review changes before pipeline"
+    show: [changes.json, quality_report.json, test_report.json]
+    on_reject:
+      goto: implementation
+      max_retries: 1
+      pass_feedback: true
+
+  - id: pipeline
+    agent: pipeline-ops
+    action: commit_and_trigger
+    description: "Commit, push, trigger Jenkins pipeline"
+    inputs: [changes.json, requirement.json]
+    outputs: [pipeline_status.json]
+    monitor: true
+    sprint_update: "In Build"
+    on_fail:
+      goto: pipeline
+      max_retries: 1
+      pass_artifact: pipeline_failure.json
+    prompt: |
+      You are the PipelineOps agent for EPM-ICMP EdgeFabric Atlas.
+      Jenkins: job/EPM-ICMP/job/EPM-ICMP-JAN2026/job/EPM-ICMP-EDGEFABRIC/job/EPM-ICMP-EFATLAS/job/EPM-ICMP-ci-test
+      GitLab: epm-icmp/jan2026/edgefabric/atlas/edgefabric
+      Branch encoding: feature/x → feature%252Fx for Jenkins
+      State directory: {state_dir}
+
+      Read inputs:
+      - requirement.json from {state_dir}/requirement.json
+      - changes.json from {state_dir}/changes.json
+
+      This is a REAL pipeline trigger — use Bash for git operations and Jenkins MCP for build trigger.
+
+      1. Create branch: git checkout -b feature/{issue_id}-{slug}
+      2. Stage ONLY files listed in changes.json — never run git add .
+      3. Commit: "{issue_id}: {title} - {concise description of what was changed}"
+      4. Push: git push origin feature/{issue_id}-{slug}
+      5. Trigger Jenkins build using Jenkins MCP tool (double-encode branch name).
+      6. Monitor build until SUCCESS or FAILURE (poll every 30s, max 60 min).
+      7. On FAILURE: extract stage name and log snippet, classify error type.
+      8. Update Jira to "In Build".
+
+      Write your complete output as JSON to {state_dir}/pipeline_status.json using the Write tool.
+
+      ## OUTPUT RULES
+      - All detailed output goes in {state_dir}/pipeline_status.json.
+      - Your text response must be ≤3 sentences.
+      - Format: "STATUS: [SUCCESS/FAILURE]. OUTPUT: {state_dir}/pipeline_status.json. SUMMARY: [build # + branch + status]."
+
+  - id: human_gate_3
+    type: human_approval
+    description: "Approve MR creation"
+    show: [pipeline_status.json]
+    show_section: "mr_prepared"
+    prompt: "Pipeline passed. Approve raising MR?"
+
+  - id: raise_mr
+    agent: pipeline-ops
+    action: raise_mr
+    description: "Create merge request"
+    inputs: [pipeline_status.json, requirement.json, changes.json]
+    sprint_update: "In Review"
+    prompt: |
+      You are the PipelineOps agent for EPM-ICMP EdgeFabric Atlas.
+      State directory: {state_dir}
+
+      Read: {state_dir}/pipeline_status.json, {state_dir}/requirement.json, {state_dir}/changes.json
+
+      Create MR on GitLab using GitLab MCP tool:
+      - source_branch: {branch from pipeline_status.json}
+      - target_branch: develop
+      - title: "{issue_id}: {title}"
+      - description: include AC checklist, files changed, test results, quality gate status, Jira link
+      - Update Jira to "In Review".
+
+      ## OUTPUT RULES
+      - Your text response must be ≤3 sentences.
+      - Format: "STATUS: [pass/fail]. SUMMARY: MR !{IID} created at {URL}."

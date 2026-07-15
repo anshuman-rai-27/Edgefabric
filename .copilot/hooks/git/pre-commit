@@ -1,0 +1,40 @@
+#!/bin/sh
+# ============================================================
+# GIT PRE-COMMIT HOOK (Atlas)
+# Runs PowerShell-based safety checks against staged files:
+#   1. secret-scan       - blocks credential leaks
+#   2. protect-core-libs - warns on changes to shared libs
+#
+# Sourced from .claude/hooks/{pre-tool-use}/. Works for both
+# Claude Code and GitHub Copilot CLI users (and plain commits).
+#
+# To enable, run once per clone:
+#   pwsh .copilot/hooks/install.ps1
+# ============================================================
+
+set -e
+
+HOOK_DIR="$(dirname "$0")"
+
+if command -v pwsh >/dev/null 2>&1; then
+    PS="pwsh"
+elif command -v powershell.exe >/dev/null 2>&1; then
+    PS="powershell.exe"
+else
+    echo "[pre-commit] WARNING: PowerShell not found - skipping Atlas safety checks"
+    exit 0
+fi
+
+"$PS" -NoProfile -ExecutionPolicy Bypass -File "$HOOK_DIR/secret-scan.ps1"
+RC=$?
+if [ $RC -ne 0 ]; then
+    exit $RC
+fi
+
+"$PS" -NoProfile -ExecutionPolicy Bypass -File "$HOOK_DIR/protect-core-libs.ps1"
+RC=$?
+if [ $RC -ne 0 ]; then
+    exit $RC
+fi
+
+exit 0

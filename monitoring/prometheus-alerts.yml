@@ -1,0 +1,322 @@
+groups:
+
+  # ── Recording rules (pre-compute error ratios for fast alert evaluation) ──
+  - name: edgefabric_slo_recording_rules
+    interval: 30s
+    rules:
+
+      # Availability — HTTP 5xx error ratio at multiple windows
+      - record: slo:lb_error_ratio:rate5m
+        expr: |
+          sum(rate(http_server_requests_seconds_count{job="load-balancer",status=~"5.."}[5m]))
+          /
+          sum(rate(http_server_requests_seconds_count{job="load-balancer"}[5m]))
+
+      - record: slo:lb_error_ratio:rate30m
+        expr: |
+          sum(rate(http_server_requests_seconds_count{job="load-balancer",status=~"5.."}[30m]))
+          /
+          sum(rate(http_server_requests_seconds_count{job="load-balancer"}[30m]))
+
+      - record: slo:lb_error_ratio:rate1h
+        expr: |
+          sum(rate(http_server_requests_seconds_count{job="load-balancer",status=~"5.."}[1h]))
+          /
+          sum(rate(http_server_requests_seconds_count{job="load-balancer"}[1h]))
+
+      - record: slo:lb_error_ratio:rate6h
+        expr: |
+          sum(rate(http_server_requests_seconds_count{job="load-balancer",status=~"5.."}[6h]))
+          /
+          sum(rate(http_server_requests_seconds_count{job="load-balancer"}[6h]))
+
+      # Read latency — ratio of reads exceeding 200 ms SLO threshold
+      - record: slo:lb_read_slow_ratio:rate5m
+        expr: |
+          1 - (
+            sum(rate(lb_operation_duration_seconds_bucket{operation="read",le="0.2"}[5m]))
+            /
+            sum(rate(lb_operation_duration_seconds_count{operation="read"}[5m]))
+          )
+
+      - record: slo:lb_read_slow_ratio:rate30m
+        expr: |
+          1 - (
+            sum(rate(lb_operation_duration_seconds_bucket{operation="read",le="0.2"}[30m]))
+            /
+            sum(rate(lb_operation_duration_seconds_count{operation="read"}[30m]))
+          )
+
+      - record: slo:lb_read_slow_ratio:rate1h
+        expr: |
+          1 - (
+            sum(rate(lb_operation_duration_seconds_bucket{operation="read",le="0.2"}[1h]))
+            /
+            sum(rate(lb_operation_duration_seconds_count{operation="read"}[1h]))
+          )
+
+      # Write latency — ratio of writes exceeding 500 ms SLO threshold
+      - record: slo:lb_write_slow_ratio:rate5m
+        expr: |
+          1 - (
+            sum(rate(lb_operation_duration_seconds_bucket{operation="write",le="0.5"}[5m]))
+            /
+            sum(rate(lb_operation_duration_seconds_count{operation="write"}[5m]))
+          )
+
+      - record: slo:lb_write_slow_ratio:rate30m
+        expr: |
+          1 - (
+            sum(rate(lb_operation_duration_seconds_bucket{operation="write",le="0.5"}[30m]))
+            /
+            sum(rate(lb_operation_duration_seconds_count{operation="write"}[30m]))
+          )
+
+      - record: slo:lb_write_slow_ratio:rate1h
+        expr: |
+          1 - (
+            sum(rate(lb_operation_duration_seconds_bucket{operation="write",le="0.5"}[1h]))
+            /
+            sum(rate(lb_operation_duration_seconds_count{operation="write"}[1h]))
+          )
+
+      # Cache hit rate — 5-minute rolling ratio
+      - record: cache:hit_ratio:rate5m
+        expr: |
+          sum(rate(cache_operations_total{operation="read",result="hit"}[5m]))
+          /
+          clamp_min(sum(rate(cache_operations_total{operation="read"}[5m])), 0.001)
+
+  # ── SLO Alerts ────────────────────────────────────────────────────────────
+  - name: edgefabric_slo_alerts
+    interval: 30s
+    rules:
+
+      # ── Availability SLO: 99.9% (error budget = 0.1%) ─────────────────────
+      # Fast burn: both 5m and 1h windows exceed 14.4× budget → exhausted in ~2 h
+      - alert: SLO_AvailabilityFastBurn
+        expr: |
+          slo:lb_error_ratio:rate5m > (14.4 * 0.001)
+          and
+          slo:lb_error_ratio:rate1h > (14.4 * 0.001)
+        for: 2m
+        labels:
+          severity: critical
+          slo: availability
+          window: fast
+          alert_type: latency_breach
+        annotations:
+          summary: "Availability SLO fast-burn — error rate is 14.4× budget"
+          description: >
+            5m error ratio {{ $value | humanizePercentage }} exceeds 14.4× the 0.1%
+            error budget. At this burn rate the 30-day budget will be exhausted in ~2 hours.
+
+      # Slow burn: both 30m and 6h windows exceed 6× budget → exhausted in ~1 day
+      - alert: SLO_AvailabilitySlowBurn
+        expr: |
+          slo:lb_error_ratio:rate30m > (6.0 * 0.001)
+          and
+          slo:lb_error_ratio:rate6h > (6.0 * 0.001)
+        for: 5m
+        labels:
+          severity: warning
+          slo: availability
+          window: slow
+          alert_type: latency_breach
+        annotations:
+          summary: "Availability SLO slow-burn — error rate is 6× budget"
+          description: >
+            30m error ratio {{ $value | humanizePercentage }} exceeds 6× the 0.1%
+            error budget. Gradual degradation detected — budget exhaustion within ~1 day.
+
+      # ── Read Latency SLO: 95% of reads < 200 ms ───────────────────────────
+      # Fast burn: both 5m and 1h windows exceed 14.4× budget → exhausted in ~2 h
+      - alert: SLO_ReadLatencyFastBurn
+        expr: |
+          slo:lb_read_slow_ratio:rate5m > (14.4 * 0.05)
+          and
+          slo:lb_read_slow_ratio:rate1h > (14.4 * 0.05)
+        for: 2m
+        labels:
+          severity: critical
+          slo: read_latency
+          window: fast
+          alert_type: latency_breach
+        annotations:
+          summary: "Read latency SLO fast-burn — >200ms rate is 14.4× budget"
+          description: >
+            {{ $value | humanizePercentage }} of reads exceeded 200ms in the last 5 minutes,
+            which is 14.4× the 5% SLO budget. P95 read latency is critically elevated.
+
+      # Slow burn: 30m slow-read ratio exceeds 6× the 5% budget
+      - alert: SLO_ReadLatencySlowBurn
+        expr: slo:lb_read_slow_ratio:rate30m > (6.0 * 0.05)
+        for: 5m
+        labels:
+          severity: warning
+          slo: read_latency
+          window: slow
+          alert_type: latency_breach
+        annotations:
+          summary: "Read latency SLO slow-burn — >200ms rate is 6× budget"
+          description: >
+            {{ $value | humanizePercentage }} of reads exceeded 200ms over the last 30 minutes,
+            which is 6× the 5% SLO budget. Read latency is gradually degrading.
+
+      # ── Write Latency SLO: 95% of writes < 500 ms ─────────────────────────
+      # Fast burn: both 5m and 1h windows exceed 14.4× budget → exhausted in ~2 h
+      - alert: SLO_WriteLatencyFastBurn
+        expr: |
+          slo:lb_write_slow_ratio:rate5m > (14.4 * 0.05)
+          and
+          slo:lb_write_slow_ratio:rate1h > (14.4 * 0.05)
+        for: 2m
+        labels:
+          severity: critical
+          slo: write_latency
+          window: fast
+          alert_type: latency_breach
+        annotations:
+          summary: "Write latency SLO fast-burn — >500ms rate is 14.4× budget"
+          description: >
+            {{ $value | humanizePercentage }} of writes exceeded 500ms in the last 5 minutes,
+            which is 14.4× the 5% SLO budget. P95 write latency is critically elevated.
+
+      # Slow burn: 30m slow-write ratio exceeds 6× the 5% budget
+      - alert: SLO_WriteLatencySlowBurn
+        expr: slo:lb_write_slow_ratio:rate30m > (6.0 * 0.05)
+        for: 5m
+        labels:
+          severity: warning
+          slo: write_latency
+          window: slow
+          alert_type: latency_breach
+        annotations:
+          summary: "Write latency SLO slow-burn — >500ms rate is 6× budget"
+          description: >
+            {{ $value | humanizePercentage }} of writes exceeded 500ms over the last 30 minutes,
+            which is 6× the 5% SLO budget. Write latency is gradually degrading.
+
+      # ── Cache Hit Rate SLO: ≥ 80% ─────────────────────────────────────────
+      - alert: SLO_CacheHitRateLow
+        expr: cache:hit_ratio:rate5m < 0.80
+        for: 5m
+        labels:
+          severity: warning
+          slo: cache_hit_rate
+          alert_type: capacity_pressure
+        annotations:
+          summary: "Cache hit rate below 80% SLO target"
+          description: >
+            Cache hit rate is {{ $value | humanizePercentage }} over the last 5 minutes,
+            which is below the 80% SLO target. Increased miss rate may indicate cache
+            eviction pressure, cold cache, or unexpected traffic patterns.
+
+  # ── Capacity, SWIM, Drift, and JVM Alerts ────────────────────────────────
+  - name: edgefabric_operational_alerts
+    interval: 30s
+    rules:
+
+      # ── Cache Capacity ────────────────────────────────────────────────────
+      - alert: CacheCapacityWarning
+        expr: cache_node_entries_total / cache_node_capacity_max > 0.8
+        for: 5m
+        labels:
+          severity: warning
+          alert_type: capacity_pressure
+        annotations:
+          summary: "Cache node {{ $labels.instance }} filling up ({{ $value | humanizePercentage }})"
+
+      - alert: CacheCapacityCritical
+        expr: cache_node_entries_total / cache_node_capacity_max > 0.95
+        for: 2m
+        labels:
+          severity: critical
+          alert_type: capacity_pressure
+        annotations:
+          summary: "Cache node {{ $labels.instance }} nearly full ({{ $value | humanizePercentage }})"
+
+      - alert: CacheEvictionSpike
+        expr: rate(cache_node_evictions_total[5m]) > 100
+        for: 3m
+        labels:
+          severity: warning
+          alert_type: capacity_pressure
+        annotations:
+          summary: "Cache eviction spike on {{ $labels.instance }}"
+
+      - alert: TTLSweepStall
+        expr: cache_node_entries_total > 1000 and rate(cache_node_ttl_expiry_total[5m]) < 0.01
+        for: 10m
+        labels:
+          severity: warning
+          alert_type: capacity_pressure
+        annotations:
+          summary: "TTL sweep stalled on {{ $labels.instance }} — stale entries accumulating"
+
+      - alert: CacheHitRateDegradation
+        expr: delta(rate(cache_node_hits_total[5m])[5m:]) < -0.1
+        for: 5m
+        labels:
+          severity: warning
+          alert_type: capacity_pressure
+        annotations:
+          summary: "Cache hit rate degrading on {{ $labels.instance }}"
+
+      # ── SWIM Failure ──────────────────────────────────────────────────────
+      # NOTE: swim_suspicion_count and swim_node_status are not yet registered as
+      # Micrometer gauges in the Java services. Using Prometheus scrape health (up)
+      # as a reliable proxy until Java metric registration is added.
+
+      - alert: SwimSuspicionDetected
+        expr: up{job="cache-nodes"} == 0
+        for: 30s
+        labels:
+          severity: warning
+          alert_type: swim_failure
+        annotations:
+          summary: "Cache node {{ $labels.instance }} unreachable — possible SWIM suspicion"
+          description: >
+            Prometheus cannot scrape {{ $labels.instance }} for 30s. Node may be
+            starting to fail SWIM probes. Investigate before it is confirmed dead.
+
+      - alert: NodeDeadConfirmed
+        expr: up{job="cache-nodes"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          alert_type: swim_failure
+        annotations:
+          summary: "Cache node {{ $labels.instance }} confirmed unreachable (SWIM dead)"
+          description: >
+            {{ $labels.instance }} has been unreachable for 1 minute. SWIM will have
+            declared it dead by now. Immediate remediation required.
+
+      # ── Node Drift ────────────────────────────────────────────────────────
+      # NOTE: lb_sr_node_drift_detected requires a custom Micrometer gauge in
+      # load-balancer-service comparing LB ring membership to SR registration.
+      # Replaced with a count-based check using existing scrape health.
+      - alert: LBSRDriftDetected
+        expr: |
+          (count(up{job="cache-nodes"} == 1) or vector(0))
+          !=
+          (count(up{job="cache-nodes"}) or vector(0))
+        for: 3m
+        labels:
+          severity: warning
+          alert_type: node_drift
+        annotations:
+          summary: "Cache node count mismatch — {{ $value }} of {{ $labels.instance }} nodes reachable"
+          description: >
+            Not all configured cache-node scrape targets are reachable, suggesting
+            LB ring / SR membership may have drifted. Check node health and ring topology.
+
+      # ── JVM Memory ───────────────────────────────────────────────────────
+      - alert: JVMHeapPressure
+        expr: jvm_memory_used_bytes{area="heap"} / jvm_memory_max_bytes{area="heap"} > 0.85
+        for: 5m
+        labels:
+          severity: warning
+          alert_type: memory_pressure
+        annotations:
+          summary: "JVM heap pressure on {{ $labels.instance }} ({{ $value | humanizePercentage }})"

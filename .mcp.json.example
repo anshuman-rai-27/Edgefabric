@@ -1,0 +1,33 @@
+{
+  "mcpServers": {
+    "jenkins": {
+      "command": "node",
+      "args": [
+        "--env-file=.claude/.env",
+        "C:/Users/YourUsername/path/to/edgefabric/.claude/mcp-servers/jenkins-mcp.mjs"
+      ]
+    },
+    "sonarqube": {
+      "command": "node",
+      "args": [
+        "--env-file=.claude/.env",
+        "C:/Users/YourUsername/path/to/edgefabric/.claude/mcp-servers/sonar-mcp.mjs"
+      ]
+    },
+    "jira": {
+      "command": "node",
+      "args": [
+        "--env-file=.claude/.env",
+        "C:/Users/YourUsername/path/to/edgefabric/.claude/mcp-servers/jira-mcp.mjs"
+      ]
+    },
+    "confluence": {
+      "command": "node",
+      "args": [
+        "--env-file=.claude/.env",
+        "C:/Users/YourUsername/path/to/edgefabric/.claude/mcp-servers/confluence-mcp.mjs"
+      ]
+    }
+  }
+}
+

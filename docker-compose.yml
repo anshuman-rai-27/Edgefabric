@@ -1,0 +1,475 @@
+services:
+
+  # ── MQTT Broker ────────────────────────────────────────────────────────────
+  # Mosquitto is now part of the compose stack so it is always available
+  # before any service that depends on it starts.
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: mosquitto
+    command: mosquitto -c /mosquitto-no-auth.conf
+    ports:
+      - "1883:1883"
+    networks:
+      - edgefabric-network
+    healthcheck:
+      test: [ "CMD", "mosquitto_pub", "-t", "healthcheck", "-m", "ping", "-q", "0" ]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
+  # ── Service Registry ───────────────────────────────────────────────────────
+  service-registry:
+    build: ./service-registry
+    ports:
+      - "8090:8090"
+    container_name: service-registry
+    networks:
+      - edgefabric-network
+    environment:
+      - SERVER_PORT=8090
+      # Uses the in-compose Mosquitto container — no host dependency
+      - MQTT_BROKER_URL=tcp://mosquitto:1883
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8090/actuator/health" ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    restart: unless-stopped
+
+  # ── Load Balancer ──────────────────────────────────────────────────────────
+  load-balancer:
+    build: ./load-balancer-service
+    ports:
+      - "8080:8080"
+    container_name: load-balancer
+    networks:
+      - edgefabric-network
+    environment:
+      - SERVER_PORT=8080
+      - SERVICE_REGISTRY_URL=http://service-registry:8090
+      - MQTT_BROKER_URL=tcp://mosquitto:1883
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+      service-registry:
+        condition: service_healthy
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8080/actuator/health" ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    restart: unless-stopped
+  # ── Cache Node 1 ───────────────────────────────────────────────────────────
+  cache-node-1:
+    build: ./cache-node-service
+    ports:
+      - "8081:8081"
+      - "9081:9081/udp"
+    container_name: cache-node-1
+    networks:
+      - edgefabric-network
+    environment:
+      - SERVER_PORT=8081
+      - SWIM_NODE_ID=node-1
+      - SWIM_SWIM_PORT=9081
+      - SWIM_HTTP_PORT=8081
+      - SWIM_BIND_ADDRESS=0.0.0.0
+      - SWIM_ADVERTISE_ADDRESS=cache-node-1
+      - NODE_HOST=cache-node-1
+      - REGISTRY_URL=http://service-registry:8090/registry/nodes
+      - SWIM_SEED_NODES_0=http://cache-node-1:8081
+      - SWIM_SEED_NODES_1=http://cache-node-2:8082
+      - SWIM_SEED_NODES_2=http://cache-node-3:8083
+      - SWIM_SINGLETON_REJOIN_ENABLED=true
+      - SWIM_SINGLETON_REJOIN_TRIGGER_CYCLES=3
+      - SWIM_SINGLETON_REJOIN_COOLDOWN_MS=10000
+      - HTTP_CLIENT_CONNECT_TIMEOUT_MS=3000
+      - HTTP_CLIENT_READ_TIMEOUT_MS=5000
+      - WAL_FILE_PATH=./data/cache-node-1/cache.wal
+    depends_on:
+      service-registry:
+        condition: service_healthy
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8081/actuator/health" ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    restart: unless-stopped
+
+    volumes:
+      - ./data/cache-node-1:/app/data/cache-node-1
+
+  # ── Cache Node 2 ───────────────────────────────────────────────────────────
+  cache-node-2:
+    build: ./cache-node-service
+    ports:
+      - "8082:8082"
+      - "9082:9082/udp"
+    container_name: cache-node-2
+    networks:
+      - edgefabric-network
+    environment:
+      - SERVER_PORT=8082
+      - SWIM_NODE_ID=node-2
+      - SWIM_SWIM_PORT=9082
+      - SWIM_HTTP_PORT=8082
+      - SWIM_BIND_ADDRESS=0.0.0.0
+      - SWIM_ADVERTISE_ADDRESS=cache-node-2
+      - NODE_HOST=cache-node-2
+      - REGISTRY_URL=http://service-registry:8090/registry/nodes
+      - SWIM_SEED_NODES_0=http://cache-node-1:8081
+      - SWIM_SEED_NODES_1=http://cache-node-2:8082
+      - SWIM_SEED_NODES_2=http://cache-node-3:8083
+      - SWIM_SINGLETON_REJOIN_ENABLED=true
+      - SWIM_SINGLETON_REJOIN_TRIGGER_CYCLES=3
+      - SWIM_SINGLETON_REJOIN_COOLDOWN_MS=10000
+      - HTTP_CLIENT_CONNECT_TIMEOUT_MS=3000
+      - HTTP_CLIENT_READ_TIMEOUT_MS=5000
+      - WAL_FILE_PATH=./data/cache-node-2/cache.wal
+    depends_on:
+      service-registry:
+        condition: service_healthy
+      cache-node-1:
+        condition: service_healthy
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8082/actuator/health" ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    restart: unless-stopped
+
+    volumes:
+      - ./data/cache-node-2:/app/data/cache-node-2
+
+  # ── Cache Node 3 ───────────────────────────────────────────────────────────
+  cache-node-3:
+    build: ./cache-node-service
+    ports:
+      - "8083:8083"
+      - "9083:9083/udp"
+    container_name: cache-node-3
+    networks:
+      - edgefabric-network
+    environment:
+      - SERVER_PORT=8083
+      - SWIM_NODE_ID=node-3
+      - SWIM_SWIM_PORT=9083
+      - SWIM_HTTP_PORT=8083
+      - SWIM_BIND_ADDRESS=0.0.0.0
+      - SWIM_ADVERTISE_ADDRESS=cache-node-3
+      - NODE_HOST=cache-node-3
+      - REGISTRY_URL=http://service-registry:8090/registry/nodes
+      - SWIM_SEED_NODES_0=http://cache-node-1:8081
+      - SWIM_SEED_NODES_1=http://cache-node-2:8082
+      - SWIM_SEED_NODES_2=http://cache-node-3:8083
+      - SWIM_SINGLETON_REJOIN_ENABLED=true
+      - SWIM_SINGLETON_REJOIN_TRIGGER_CYCLES=3
+      - SWIM_SINGLETON_REJOIN_COOLDOWN_MS=10000
+      - HTTP_CLIENT_CONNECT_TIMEOUT_MS=3000
+      - HTTP_CLIENT_READ_TIMEOUT_MS=5000
+      - WAL_FILE_PATH=./data/cache-node-3/cache.wal
+    depends_on:
+      service-registry:
+        condition: service_healthy
+      cache-node-1:
+        condition: service_healthy
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8083/actuator/health" ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    restart: unless-stopped
+
+    volumes:
+      - ./data/cache-node-3:/app/data/cache-node-3
+
+  # ── Loki (log storage) ───────────────────────────────────────────────────
+  loki:
+    image: grafana/loki:3.0.0
+    container_name: loki
+    user: "0"
+    ports:
+      - "3100:3100"
+    command: -config.file=/etc/loki/loki-config.yml
+    volumes:
+      - ./monitoring/loki-config.yml:/etc/loki/loki-config.yml:ro
+      - loki-data:/tmp/loki
+    networks:
+      - edgefabric-network
+    healthcheck:
+      test: [ "CMD-SHELL", "wget -q --spider http://localhost:3100/ready || exit 1" ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
+
+  # ── Promtail (log collector) ──────────────────────────────────────────────
+  promtail:
+    image: grafana/promtail:3.0.0
+    container_name: promtail
+    command: -config.file=/etc/promtail/promtail-config.yml
+    volumes:
+      - ./monitoring/promtail-config.yml:/etc/promtail/promtail-config.yml:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - edgefabric-network
+    depends_on:
+      loki:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ── Alertmanager ──────────────────────────────────────────────────────────
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    container_name: alertmanager
+    ports:
+      - "9093:9093"
+    command:
+      - '--config.file=/etc/alertmanager/alertmanager.yml'
+      - '--storage.path=/alertmanager'
+      - '--web.external-url=http://localhost:9093'
+    volumes:
+      - ./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager-data:/alertmanager
+    networks:
+      - edgefabric-network
+    healthcheck:
+      test: [ "CMD-SHELL", "wget -q --spider http://localhost:9093/-/healthy || exit 1" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  # ── Prometheus ────────────────────────────────────────────────────────────
+  prometheus:
+    image: prom/prometheus:v2.51.2
+    container_name: prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus-alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=7d'
+      - '--web.enable-lifecycle'
+    networks:
+      - edgefabric-network
+    depends_on:
+      cache-node-1:
+        condition: service_healthy
+      alertmanager:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ── Grafana ───────────────────────────────────────────────────────────────
+  grafana:
+    image: grafana/grafana:10.4.2
+    container_name: grafana
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=${GF_ADMIN_PASSWORD:-admin}
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH=/etc/grafana/dashboards/atlas-observability.json
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    networks:
+      - edgefabric-network
+    depends_on:
+      - prometheus
+      - loki
+    restart: unless-stopped
+
+  # ── MCP Act Server (AgentOps profile) ────────────────────────────────────
+  # Gated action tool server — port 8300.
+  #
+  # Access model (security is at NETWORK layer, not port-hiding):
+  #
+  #  Local docker-compose:
+  #    • Ops Agent on HOST → http://localhost:8300
+  #    • Ops Agent container (same network) → http://mcp-act:8300
+  #
+  #  Azure deployment (MCPs deployed on AgentOps VM or alongside LB):
+  #    • Ops Agent on SAME VM   → http://localhost:8300
+  #    • Ops Agent on OTHER VM (same VNet) → http://<agentops-vm-private-ip>:8300
+  #    • Azure NSG rule: allow TCP 8300 inbound from VNet CIDR only (deny 0.0.0.0/0)
+  #
+  # dry_run=True by default on every tool → zero side effects until approved.
+  # Docker socket mounted read-only for container restart actions.
+  # Azure VM actions off by default; set AZURE_VM_ACTIONS_ENABLED=true to unlock.
+  # ──────────────────────────────────────────────────────────────────────────
+  mcp-act:
+    build: ./mcp-act
+    container_name: mcp-act
+    profiles:
+      - agentops
+    ports:
+      # Published so the Ops Agent can connect from host or same VNet.
+      # On Azure: NSG restricts this to VNet CIDR — not exposed to internet.
+      - "${MCP_ACT_BIND:-0.0.0.0}:8300:8300"
+    networks:
+      - edgefabric-network
+    environment:
+      # ── Service URLs ─────────────────────────────────────────────────────
+      - SR_URL=${SR_URL:-http://service-registry:8090}
+      - LB_URL=${LB_URL:-http://load-balancer:8080}
+      - CACHE_NODE_1_URL=${CACHE_NODE_1_URL:-http://cache-node-1:8081}
+      - CACHE_NODE_2_URL=${CACHE_NODE_2_URL:-http://cache-node-2:8082}
+      - CACHE_NODE_3_URL=${CACHE_NODE_3_URL:-http://cache-node-3:8083}
+      # ── Docker socket path inside the container ───────────────────────────
+      - DOCKER_SOCKET=/var/run/docker.sock
+      # ── Azure (optional — only for VM start/stop tools) ───────────────────
+      - AZURE_RESOURCE_GROUP=${AZURE_RESOURCE_GROUP:-epm-icmp}
+      - AZURE_SUBSCRIPTION_ID=${AZURE_SUBSCRIPTION_ID:-}
+      - AZURE_VM_NAMES=${AZURE_VM_NAMES:-}
+      # Off by default. Set =true to unlock start_azure_vm / stop_azure_vm.
+      - AZURE_VM_ACTIONS_ENABLED=${AZURE_VM_ACTIONS_ENABLED:-false}
+      # local = Docker socket (default for docker-compose)
+      # azure = az vm run-command (each service lives on a different Azure VM)
+      - DEPLOY_MODE=${DEPLOY_MODE:-local}
+      # Override container→VM mapping (JSON) for azure mode
+      - CONTAINER_TO_VM=${CONTAINER_TO_VM:-}
+      # Override container name mapping (JSON) if your names differ
+      - CONTAINER_NAMES=${CONTAINER_NAMES:-}
+    volumes:
+      # Docker socket — required for restart_container tool (rw needed for SDK connect())
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      service-registry:
+        condition: service_healthy
+      load-balancer:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf --max-time 3 -o /dev/null -w '%{http_code}' http://localhost:8300/ | grep -qE '^(200|404)$'"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+
+  # ── MCP Observe Server (AgentOps profile) ─────────────────────────────────
+  # Read-only observation tool server — port 8200.
+  #
+  # Access model (same as mcp-act — security at NETWORK layer):
+  #
+  #  Local docker-compose:
+  #    • Ops Agent on HOST → http://localhost:8200
+  #    • Ops Agent container (same network) → http://mcp-observe:8200
+  #
+  #  Azure deployment:
+  #    • Ops Agent on SAME VM   → http://localhost:8200
+  #    • Ops Agent on OTHER VM (same VNet) → http://<agentops-vm-private-ip>:8200
+  #    • Azure NSG rule: allow TCP 8200 inbound from VNet CIDR only
+  #
+  # To bind to localhost only for extra caution:
+  #   MCP_OBSERVE_BIND=127.0.0.1 docker compose --profile agentops up -d
+  # ──────────────────────────────────────────────────────────────────────────
+  mcp-observe:
+    build: ./mcp-observe
+    container_name: mcp-observe
+    profiles:
+      - agentops
+    ports:
+      - "${MCP_OBSERVE_BIND:-0.0.0.0}:8200:8200"
+    networks:
+      - edgefabric-network
+    environment:
+      # ── Service URLs ──────────────────────────────────────────────────────
+      # Defaults use Docker container names (works inside compose network).
+      # For Azure: export the real VM private IPs before docker compose up.
+      #   e.g.  LB_URL=http://10.0.0.5:8080 docker compose --profile agentops up
+      - PROMETHEUS_URL=${PROMETHEUS_URL:-http://prometheus:9090}
+      - LOKI_URL=${LOKI_URL:-http://loki:3100}
+      - LB_URL=${LB_URL:-http://load-balancer:8080}
+      - SR_URL=${SR_URL:-http://service-registry:8090}
+      - CACHE_NODE_1_URL=${CACHE_NODE_1_URL:-http://cache-node-1:8081}
+      - CACHE_NODE_2_URL=${CACHE_NODE_2_URL:-http://cache-node-2:8082}
+      - CACHE_NODE_3_URL=${CACHE_NODE_3_URL:-http://cache-node-3:8083}
+      - MQTT_HOST=${MQTT_HOST:-mosquitto}
+      - MQTT_PORT=${MQTT_PORT:-1883}
+      # ── Azure VM management ───────────────────────────────────────────────
+      # Required only for start_azure_vm / stop_azure_vm / get_azure_vm_status
+      - AZURE_RESOURCE_GROUP=${AZURE_RESOURCE_GROUP:-epm-icmp}
+      - AZURE_SUBSCRIPTION_ID=${AZURE_SUBSCRIPTION_ID:-}
+      # Override the default VM name mapping (JSON) if your VM names differ
+      - AZURE_VM_NAMES=${AZURE_VM_NAMES:-}
+    depends_on:
+      prometheus:
+        condition: service_started
+      loki:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf --max-time 3 -o /dev/null -w '%{http_code}' http://localhost:8200/ | grep -qE '^(200|404)$'"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+
+  # ── Ops Agent (AgentOps profile) ────────────────────────────────────────────
+  # AI-driven operations agent — port 8100.
+  # Connects to MCP Observe + MCP Act for monitoring and remediation.
+  # ──────────────────────────────────────────────────────────────────────────
+  ops-agent:
+    build: ./ops-agent
+    container_name: ops-agent
+    profiles:
+      - agentops
+    ports:
+      - "8100:8100"
+    networks:
+      - edgefabric-network
+    environment:
+      - LLM_PROVIDER=${LLM_PROVIDER:-epam-dial}
+      - LLM_API_KEY=${LLM_API_KEY:-}
+      - EPAM_DIAL_API_KEY=${EPAM_DIAL_API_KEY:-}
+      - EPAM_DIAL_MODEL=${EPAM_DIAL_MODEL:-gpt-4o}
+      - EPAM_DIAL_BASE_URL=${EPAM_DIAL_BASE_URL:-https://ai-proxy.lab.epam.com}
+      - LLM_MODEL=${LLM_MODEL:-gpt-4o}
+      - GROQ_API_KEY=${GROQ_API_KEY:-}
+      - GROQ_MODEL=${GROQ_MODEL:-llama-3.3-70b-versatile}
+      - MCP_OBSERVE_URL=${MCP_OBSERVE_URL:-http://mcp-observe:8200/sse}
+      - MCP_ACT_URL=${MCP_ACT_URL:-http://mcp-act:8300/sse}
+      - MONITOR_INTERVAL_MIN=${MONITOR_INTERVAL_MIN:-10}
+      - OPS_AGENT_PORT=8100
+    depends_on:
+      mcp-observe:
+        condition: service_healthy
+      mcp-act:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf --max-time 5 http://localhost:8100/health || exit 1"]
+      interval: 15s
+      timeout: 7s
+      retries: 5
+      start_period: 40s
+    restart: unless-stopped
+
+networks:
+  edgefabric-network:
+    driver: bridge
+
+volumes:
+  prometheus-data:
+  grafana-data:
+  loki-data:
+  alertmanager-data:
+

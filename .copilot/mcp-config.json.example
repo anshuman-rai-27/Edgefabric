@@ -1,0 +1,61 @@
+{
+  "$schema": "Mirrors .mcp.json + .claude/settings.json for GitHub Copilot CLI consumption. The Node.js MCP servers are SHARED with Claude Code (no duplication). Update both files in lockstep if MCP topology changes.",
+  "_instructions": [
+    "1. Copy this file to mcp-config.json (same directory).",
+    "2. Replace every <PLACEHOLDER> with your real credential.",
+    "3. NEVER commit mcp-config.json — it is gitignored.",
+    "4. Secrets for the Node.js MCP servers (jenkins/sonarqube/jira/confluence) live in .claude/.env (also gitignored)."
+  ],
+  "mcpServers": {
+    "jenkins": {
+      "command": "node",
+      "args": [
+        "--env-file=.claude/.env",
+        "<ABSOLUTE_PATH_TO_REPO>/.claude/mcp-servers/jenkins-mcp.mjs"
+      ]
+    },
+    "sonarqube": {
+      "command": "node",
+      "args": [
+        "--env-file=.claude/.env",
+        "<ABSOLUTE_PATH_TO_REPO>/.claude/mcp-servers/sonar-mcp.mjs"
+      ]
+    },
+    "jira": {
+      "command": "node",
+      "args": [
+        "--env-file=.claude/.env",
+        "<ABSOLUTE_PATH_TO_REPO>/.claude/mcp-servers/jira-mcp.mjs"
+      ]
+    },
+    "confluence": {
+      "command": "node",
+      "args": [
+        "--env-file=.claude/.env",
+        "<ABSOLUTE_PATH_TO_REPO>/.claude/mcp-servers/confluence-mcp.mjs"
+      ]
+    },
+    "gitlab": {
+      "command": "npx",
+      "args": ["-y", "@zereight/mcp-gitlab"],
+      "env": {
+        "GITLAB_PERSONAL_ACCESS_TOKEN": "<YOUR_GITLAB_PAT>",
+        "GITLAB_API_URL": "https://githyd.epam.com/api/v4",
+        "GITLAB_READ_ONLY_MODE": "false",
+        "USE_PIPELINE": "true"
+      }
+    },
+    "azure": {
+      "command": "npx",
+      "args": ["-y", "@azure/mcp@latest", "server", "start"],
+      "env": {
+        "AZURE_TENANT_ID": "<YOUR_AZURE_TENANT_ID>",
+        "AZURE_CLIENT_ID": "<YOUR_AZURE_CLIENT_ID>",
+        "AZURE_CLIENT_SECRET": "<YOUR_AZURE_CLIENT_SECRET>",
+        "AZURE_CLOUD": "AzurePublicCloud",
+        "AZURE_MCP_COLLECT_TELEMETRY": "false"
+      }
+    }
+  }
+}
+

@@ -1,0 +1,39 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell -NonInteractive -ExecutionPolicy Bypass -File C:/YOUR/ABSOLUTE/PATH/TO/.claude/hooks/stop/log-token-usage.ps1"
+          }
+        ]
+      }
+    ]
+  },
+
+  "mcpServers": {
+    "gitlab": {
+      "command": "npx",
+      "args": ["-y", "@zereight/mcp-gitlab"],
+      "env": {
+        "GITLAB_PERSONAL_ACCESS_TOKEN": "your-gitlab-personal-access-token",
+        "GITLAB_API_URL": "https://githyd.epam.com/api/v4",
+        "GITLAB_READ_ONLY_MODE": "false",
+        "USE_PIPELINE": "true"
+      }
+    },
+    "azure": {
+      "command": "npx",
+      "args": ["-y", "@azure/mcp@latest", "server", "start"],
+      "env": {
+        "AZURE_TENANT_ID": "your-azure-tenant-id",
+        "AZURE_CLIENT_ID": "your-azure-client-id",
+        "AZURE_CLIENT_SECRET": "your-azure-client-secret",
+        "AZURE_CLOUD": "AzurePublicCloud",
+        "AZURE_MCP_COLLECT_TELEMETRY": "false"
+      }
+    }
+  }
+}
+

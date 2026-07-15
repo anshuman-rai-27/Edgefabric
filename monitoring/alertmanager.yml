@@ -1,0 +1,37 @@
+global:
+  resolve_timeout: 5m
+  smtp_require_tls: false
+
+route:
+  group_by: [ 'alertname', 'instance' ]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  receiver: 'ops-agent-webhook'
+  routes:
+    # Critical alerts — shorter repeat so the agent re-investigates sooner
+    - matchers:
+        - severity="critical"
+      group_wait: 10s
+      repeat_interval: 1h
+      receiver: 'ops-agent-webhook'
+    # Warning alerts — standard cadence
+    - matchers:
+        - severity="warning"
+      receiver: 'ops-agent-webhook'
+
+receivers:
+  - name: 'ops-agent-webhook'
+    webhook_configs:
+      - url: 'http://ops-agent:8100/agent/alert'
+        send_resolved: true
+
+inhibit_rules:
+  # Suppress warning-severity alert when a critical alert with the same
+  # alertname + instance is already firing (avoids duplicate noise).
+  - source_matchers:
+      - severity="critical"
+    target_matchers:
+      - severity="warning"
+    equal: [ 'alertname', 'instance' ]
+

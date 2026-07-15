@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <title>Cache Contents</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <script src="https://cdn.jsdelivr.net/npm/sockjs-client@1/dist/sockjs.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/stompjs@2.3.3/lib/stomp.min.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+            min-height: 100vh;
+            padding: 20px;
+            color: #fff;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+
+        /* Header Section */
+        .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 30px;
+            flex-wrap: wrap;
+            gap: 15px;
+        }
+
+        .title-section {
+            display: flex;
+            align-items: center;
+            gap: 15px;
+        }
+
+        .title-section h1 {
+            font-size: 2rem;
+            font-weight: 600;
+            background: linear-gradient(90deg, #00d9ff, #00ff88);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+
+        .cache-icon {
+            font-size: 2.5rem;
+        }
+
+        /* Connection Status */
+        .status-badge {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 10px 20px;
+            border-radius: 25px;
+            font-size: 0.9rem;
+            font-weight: 500;
+            transition: all 0.3s ease;
+        }
+
+        .status-badge.connecting {
+            background: rgba(255, 193, 7, 0.2);
+            border: 1px solid #ffc107;
+            color: #ffc107;
+        }
+
+        .status-badge.connected {
+            background: rgba(0, 255, 136, 0.2);
+            border: 1px solid #00ff88;
+            color: #00ff88;
+        }
+
+        .status-badge.disconnected {
+            background: rgba(255, 71, 87, 0.2);
+            border: 1px solid #ff4757;
+            color: #ff4757;
+        }
+
+        .status-dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            animation: pulse 2s infinite;
+        }
+
+        .connecting .status-dot {
+            background: #ffc107;
+        }
+
+        .connected .status-dot {
+            background: #00ff88;
+        }
+
+        .disconnected .status-dot {
+            background: #ff4757;
+            animation: none;
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.5; transform: scale(1.2); }
+        }
+
+        /* Stats Cards */
+        .stats-row {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 20px;
+            margin-bottom: 30px;
+        }
+
+        .stat-card {
+            background: rgba(255, 255, 255, 0.05);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 15px;
+            padding: 20px;
+            text-align: center;
+            transition: transform 0.3s ease, box-shadow 0.3s ease;
+        }
+
+        .stat-card:hover {
+            transform: translateY(-5px);
+            box-shadow: 0 10px 30px rgba(0, 217, 255, 0.2);
+        }
+
+        .stat-value {
+            font-size: 2.5rem;
+            font-weight: 700;
+            color: #00d9ff;
+        }
+
+        .stat-label {
+            font-size: 0.9rem;
+            color: rgba(255, 255, 255, 0.7);
+            margin-top: 5px;
+        }
+
+        /* Search Box */
+        .search-section {
+            margin-bottom: 20px;
+        }
+
+        .search-box {
+            position: relative;
+            max-width: 400px;
+        }
+
+        .search-box input {
+            width: 100%;
+            padding: 15px 20px 15px 50px;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            border-radius: 12px;
+            background: rgba(255, 255, 255, 0.05);
+            color: #fff;
+            font-size: 1rem;
+            transition: all 0.3s ease;
+        }
+
+        .search-box input:focus {
+            outline: none;
+            border-color: #00d9ff;
+            box-shadow: 0 0 20px rgba(0, 217, 255, 0.3);
+        }
+
+        .search-box input::placeholder {
+            color: rgba(255, 255, 255, 0.5);
+        }
+
+        .search-icon {
+            position: absolute;
+            left: 18px;
+            top: 50%;
+            transform: translateY(-50%);
+            color: rgba(255, 255, 255, 0.5);
+        }
+
+        /* Table Section */
+        .table-container {
+            background: rgba(255, 255, 255, 0.05);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 20px;
+            overflow: hidden;
+        }
+
+        .table-header {
+            padding: 20px 25px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .table-title {
+            font-size: 1.2rem;
+            font-weight: 600;
+        }
+
+        .last-updated {
+            font-size: 0.85rem;
+            color: rgba(255, 255, 255, 0.6);
+        }
+
+        #cacheTable {
+            width: 100%;
+            border-collapse: collapse;
+        }
+
+        #cacheTable th {
+            background: rgba(0, 217, 255, 0.1);
+            padding: 18px 25px;
+            text-align: left;
+            font-weight: 600;
+            font-size: 0.9rem;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            color: #00d9ff;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        #cacheTable td {
+            padding: 18px 25px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+            transition: all 0.3s ease;
+        }
+
+        #cacheTable tbody tr {
+            transition: all 0.3s ease;
+        }
+
+        #cacheTable tbody tr:hover {
+            background: rgba(0, 217, 255, 0.1);
+        }
+
+        #cacheTable tbody tr.new-entry {
+            animation: highlightNew 2s ease;
+        }
+
+        @keyframes highlightNew {
+            0% { background: rgba(0, 255, 136, 0.3); }
+            100% { background: transparent; }
+        }
+
+        .key-cell {
+            font-family: 'Consolas', 'Monaco', monospace;
+            color: #00ff88;
+            font-weight: 500;
+        }
+
+        .value-cell {
+            font-family: 'Consolas', 'Monaco', monospace;
+            color: rgba(255, 255, 255, 0.9);
+            word-break: break-all;
+            max-width: 500px;
+        }
+
+        /* Empty State */
+        .empty-state {
+            text-align: center;
+            padding: 60px 20px;
+            color: rgba(255, 255, 255, 0.5);
+        }
+
+        .empty-state-icon {
+            font-size: 4rem;
+            margin-bottom: 15px;
+        }
+
+        .empty-state-text {
+            font-size: 1.1rem;
+        }
+
+        /* Footer */
+        .footer {
+            text-align: center;
+            margin-top: 30px;
+            padding: 20px;
+            color: rgba(255, 255, 255, 0.4);
+            font-size: 0.85rem;
+        }
+
+        /* Scrollbar Styling */
+        ::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+
+        ::-webkit-scrollbar-track {
+            background: rgba(255, 255, 255, 0.05);
+        }
+
+        ::-webkit-scrollbar-thumb {
+            background: rgba(0, 217, 255, 0.5);
+            border-radius: 4px;
+        }
+
+        ::-webkit-scrollbar-thumb:hover {
+            background: rgba(0, 217, 255, 0.7);
+        }
+
+        /* Responsive */
+        @media (max-width: 768px) {
+            .header {
+                flex-direction: column;
+                text-align: center;
+            }
+
+            .title-section h1 {
+                font-size: 1.5rem;
+            }
+
+            #cacheTable th,
+            #cacheTable td {
+                padding: 12px 15px;
+                font-size: 0.9rem;
+            }
+
+            .stat-value {
+                font-size: 2rem;
+            }
+        }
+    </style>
+</head>
+<body>
+<div class="container">
+    <!-- Header -->
+    <div class="header">
+        <div class="title-section">
+            <span class="cache-icon">🗃️</span>
+            <h1>Real-Time Cache Monitor</h1>
+        </div>
+        <div id="connectionStatus" class="status-badge connecting">
+            <span class="status-dot"></span>
+            <span class="status-text">Connecting...</span>
+        </div>
+    </div>
+
+    <!-- Stats Row -->
+    <div class="stats-row">
+        <div class="stat-card">
+            <div class="stat-value" id="totalEntries">0</div>
+            <div class="stat-label">Total Entries</div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-value" id="updateCount">0</div>
+            <div class="stat-label">Updates Received</div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-value" id="lastUpdateTime">--:--:--</div>
+            <div class="stat-label">Last Update</div>
+        </div>
+    </div>
+
+    <!-- Search -->
+    <div class="search-section">
+        <div class="search-box">
+            <span class="search-icon">🔍</span>
+            <input type="text" id="searchInput" placeholder="Search keys or values..." onkeyup="filterTable()">
+        </div>
+    </div>
+
+    <!-- Table -->
+    <div class="table-container">
+        <div class="table-header">
+            <span class="table-title">📊 Cache Entries</span>
+            <span class="last-updated" id="lastUpdatedText">Waiting for data...</span>
+        </div>
+        <table id="cacheTable">
+            <thead>
+            <tr>
+                <th style="width: 35%;">🔑 Key</th>
+                <th style="width: 65%;">💾 Value</th>
+            </tr>
+            </thead>
+            <tbody id="cacheBody">
+            <!-- Initial server-rendered data -->
+            <tr th:each="entry : ${store.entrySet()}">
+                <td class="key-cell" th:text="${entry.key}"></td>
+                <td class="value-cell" th:text="${entry.value}"></td>
+            </tr>
+            </tbody>
+        </table>
+        <div id="emptyState" class="empty-state" style="display: none;">
+            <div class="empty-state-icon">📭</div>
+            <div class="empty-state-text">No cache entries found</div>
+        </div>
+    </div>
+
+    <!-- Footer -->
+    <div class="footer">
+        Cache Monitor • WebSocket Connection • Real-Time Updates
+    </div>
+</div>
+
+<script>
+    // Stats tracking
+    var updateCount = 0;
+    var previousKeys = new Set();
+
+    // WebSocket connection - UNCHANGED FUNCTIONALITY
+    var socket = new SockJS('/ws');
+    var stompClient = Stomp.over(socket);
+
+    // Disable debug logging (optional - cleaner console)
+    stompClient.debug = null;
+
+    stompClient.connect({}, function (frame) {
+        // Update connection status
+        updateConnectionStatus('connected');
+
+        stompClient.subscribe('/topic/cache', function (message) {
+            var store = JSON.parse(message.body);
+            var tbody = document.getElementById('cacheBody');
+            var currentKeys = new Set(Object.keys(store));
+
+            tbody.innerHTML = '';
+
+            for (var key in store) {
+                if (store.hasOwnProperty(key)) {
+                    var isNew = !previousKeys.has(key);
+                    var row = '<tr class="' + (isNew ? 'new-entry' : '') + '">' +
+                        '<td class="key-cell">' + escapeHtml(key) + '</td>' +
+                        '<td class="value-cell">' + escapeHtml(store[key]) + '</td>' +
+                        '</tr>';
+                    tbody.innerHTML += row;
+                }
+            }
+
+            previousKeys = currentKeys;
+
+            // Update stats
+            updateStats(Object.keys(store).length);
+
+            // Handle empty state
+            toggleEmptyState(Object.keys(store).length === 0);
+        });
+    }, function(error) {
+        updateConnectionStatus('disconnected');
+    });
+
+    // Connection status handler
+    function updateConnectionStatus(status) {
+        var statusBadge = document.getElementById('connectionStatus');
+        var statusText = statusBadge.querySelector('.status-text');
+
+        statusBadge.className = 'status-badge ' + status;
+
+        switch(status) {
+            case 'connected':
+                statusText.textContent = 'Connected';
+                break;
+            case 'connecting':
+                statusText.textContent = 'Connecting...';
+                break;
+            case 'disconnected':
+                statusText.textContent = 'Disconnected';
+                break;
+        }
+    }
+
+    // Update statistics
+    function updateStats(entryCount) {
+        updateCount++;
+        document.getElementById('totalEntries').textContent = entryCount;
+        document.getElementById('updateCount').textContent = updateCount;
+
+        var now = new Date();
+        var timeString = now.toLocaleTimeString();
+        document.getElementById('lastUpdateTime').textContent = timeString;
+        document.getElementById('lastUpdatedText').textContent = 'Last updated: ' + timeString;
+    }
+
+    // Toggle empty state
+    function toggleEmptyState(isEmpty) {
+        document.getElementById('emptyState').style.display = isEmpty ? 'block' : 'none';
+        document.getElementById('cacheTable').style.display = isEmpty ? 'none' : 'table';
+    }
+
+    // Filter table
+    function filterTable() {
+        var input = document.getElementById('searchInput').value.toLowerCase();
+        var rows = document.querySelectorAll('#cacheBody tr');
+
+        rows.forEach(function(row) {
+            var key = row.cells[0].textContent.toLowerCase();
+            var value = row.cells[1].textContent.toLowerCase();
+
+            if (key.includes(input) || value.includes(input)) {
+                row.style.display = '';
+            } else {
+                row.style.display = 'none';
+            }
+        });
+    }
+
+    // Escape HTML to prevent XSS
+    function escapeHtml(text) {
+        var div = document.createElement('div');
+        div.textContent = text;
+        return div.innerHTML;
+    }
+
+    // Initial entry count on page load
+    document.addEventListener('DOMContentLoaded', function() {
+        var initialRows = document.querySelectorAll('#cacheBody tr');
+        if (initialRows.length > 0) {
+            document.getElementById('totalEntries').textContent = initialRows.length;
+            initialRows.forEach(function(row) {
+                if (row.cells && row.cells[0]) {
+                    previousKeys.add(row.cells[0].textContent);
+                }
+            });
+        }
+        toggleEmptyState(initialRows.length === 0);
+    });
+</script>
+</body>
+</html>
